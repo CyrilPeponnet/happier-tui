@@ -59,6 +59,18 @@ export interface Session {
 	pendingUserActionRequestCount: number;
 	/** The last message read on any device (the account's read cursor), 0 when none. */
 	lastViewedSeq: number;
+	/** Subagents and commands still running outside the turn (the runner's activity count). */
+	background: number;
+	/** Revision of `background`, to ignore an older report arriving late. */
+	backgroundRevision: number;
+}
+
+/** Work the runner reports running, from a session row or update: 0 unless active. */
+function runtimeActivity(row: Obj): { count: number; revision: number } | null {
+	if (typeof row.runtimeActivityState !== "string") return null;
+	const count = typeof row.runtimeActivityActiveCount === "number" ? row.runtimeActivityActiveCount : 1;
+	const revision = typeof row.runtimeActivityRevision === "number" ? row.runtimeActivityRevision : 0;
+	return { count: row.runtimeActivityState === "active" ? Math.max(1, count) : 0, revision };
 }
 
 export interface Machine {
@@ -359,6 +371,8 @@ export class HappierClient extends EventEmitter<ClientEvents> {
 			pendingPermissionRequestCount: n(row.pendingPermissionRequestCount),
 			pendingUserActionRequestCount: n(row.pendingUserActionRequestCount),
 			lastViewedSeq: Math.max(n(row.lastViewedSessionSeq), prev?.lastViewedSeq ?? 0),
+			background: runtimeActivity(row)?.count ?? prev?.background ?? 0,
+			backgroundRevision: runtimeActivity(row)?.revision ?? prev?.backgroundRevision ?? 0,
 		};
 	}
 
@@ -1099,6 +1113,11 @@ export class HappierClient extends EventEmitter<ClientEvents> {
 				}
 				for (const k of ["pendingCount", "pendingPermissionRequestCount", "pendingUserActionRequestCount"] as const) {
 					if (typeof body[k] === "number") s[k] = body[k];
+				}
+				const activity = runtimeActivity(body);
+				if (activity && activity.revision >= s.backgroundRevision) {
+					s.background = activity.count;
+					s.backgroundRevision = activity.revision;
 				}
 				// Read on some device, this one or another.
 				if (typeof body.lastViewedSessionSeq === "number") s.lastViewedSeq = Math.max(s.lastViewedSeq, body.lastViewedSessionSeq);

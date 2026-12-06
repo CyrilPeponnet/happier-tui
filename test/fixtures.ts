@@ -22,6 +22,8 @@ export function session(overrides: Partial<Session> & { id: string }): Session {
 		pendingPermissionRequestCount: 0,
 		pendingUserActionRequestCount: 0,
 		lastViewedSeq: 0,
+		background: 0,
+		backgroundRevision: 0,
 		...overrides,
 	};
 }

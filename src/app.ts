@@ -30,7 +30,7 @@ import {
 	sessionTitle,
 } from "./happier/client.js";
 import { CLAUDE_EFFORT_LEVELS, effortOverride, isWaitingForLimit, sessionGoal, sessionModes, sessionOptions, usageLimit } from "./happier/controls.js";
-import { latestOptions, type Row, Transcript } from "./happier/transcript.js";
+import { latestOptions, type Row, Transcript, toolSummary } from "./happier/transcript.js";
 import { type PlanLimit, planLimits } from "./happier/usage.js";
 import {
 	type Attention,
@@ -51,6 +51,7 @@ import { Home, sortSessions, statusGlyph } from "./ui/home.js";
 import { agoText, c, clean, editorTheme, shortPath, SPINNER } from "./ui/theme.js";
 import { TranscriptView } from "./ui/transcript-view.js";
 import { type Meter, meterGlyphs, meterRows } from "./ui/usage.js";
+import { levelBars, modeMark } from "./ui/footer.js";
 
 const PERMISSION_MODES = ["default", "read-only", "safe-yolo", "yolo", "plan"];
 /** Without input for this long the user counts as away, even if the terminal still has focus. */
@@ -69,6 +70,7 @@ const LOCAL_COMMANDS: SlashCommand[] = [
 	{ name: "queue", description: "Edit or cancel messages waiting to be sent" },
 	{ name: "tree", description: "Branch into a new session from an earlier message" },
 	{ name: "goal", description: "Show, set or clear the session's goal" },
+	{ name: "tasks", description: "Subagents and commands the agent runs in the background" },
 	{ name: "usage", description: "Context and plan limits; after a usage limit, resume automatically" },
 	{ name: "abort", description: "Interrupt the current turn (esc)" },
 	{ name: "stop-session", description: "Stop the session's agent process" },
@@ -166,8 +168,8 @@ export class App {
 	private docked: { picker: Picker; requestId?: string; cancel: () => void } | null = null;
 	/** Plan limits of each session's agent account; `refs` is the metadata they were read for. */
 	private plans = new Map<string, { limits: PlanLimit[]; refs: string; at: number; loading?: boolean }>();
-	/** Footer columns of the usage glyphs, which open /usage when clicked. */
-	private meterCells: [from: number, to: number] | null = null;
+	/** Footer columns that open a command when clicked: the background count, thinking level, usage rings. */
+	private footerClicks: Array<{ from: number; to: number; onClick: (s: Session) => Promise<void> }> = [];
 	/** Offered choices picked from the keyboard, highlighted in the transcript (`key` as in `prompted`). */
 	private optionPick: { key: string; index: number } | null = null;
 	private lastCtrlC = 0;
@@ -353,8 +355,10 @@ export class App {
 		this.syncPresence();
 		const open = this.mode === "chat" ? this.current() : undefined;
 		if (open) this.refreshPlan(open);
-		const anyBusy = [...this.client.sessions.values()].some((s) => this.busy(s));
+		const anyBusy = [...this.client.sessions.values()].some((s) => this.busy(s) || (s.active && s.background > 0));
 		if (anyBusy) dirty = true;
+		// The footer's spinner while the open session has work running in the background.
+		if (open && (this.entries.get(open.id)?.transcript.backgroundCount() ?? 0) > 0) dirty = true;
 		// The start screen shows each session's age.
 		if (this.mode === "home" && !this.overlay) dirty = true;
 		this.maybeLoadEarlier();
@@ -828,6 +832,8 @@ export class App {
 				return s && this.goal(s, arg.trim());
 			case "usage":
 				return s && this.usage(s);
+			case "tasks":
+				return s && this.tasks(s);
 			case "model": {
 				if (!s) return;
 				const { current, available: reported } = sessionModels(s);
@@ -952,15 +958,17 @@ export class App {
 		this.flash(`Mode: ${value} (applies from your next message)`, "info");
 	}
 
+	/** The model's thinking levels and the current one; Claude takes one even when the session did not publish them. */
+	private effortLevels(s: Session): { current: string; choices: Array<{ value: string; name: string }>; reported: boolean } | undefined {
+		const reported = sessionOptions(s.metadata, sessionModels(s).current).find((o) => o.id === "reasoning_effort");
+		if (reported) return { current: reported.current, choices: reported.choices, reported: true };
+		if (s.metadata.flavor !== "claude") return undefined;
+		return { current: effortOverride(s.metadata) ?? "", choices: CLAUDE_EFFORT_LEVELS.map((l) => ({ value: l, name: l })), reported: false };
+	}
+
 	private async chooseEffort(s: Session, arg: string): Promise<void> {
 		const model = sessionModels(s).current;
-		const reported = sessionOptions(s.metadata, model).find((o) => o.id === "reasoning_effort");
-		// Claude takes an effort even when the session did not publish the model's levels.
-		const effort =
-			reported ??
-			(s.metadata.flavor === "claude"
-				? { current: effortOverride(s.metadata) ?? "", choices: CLAUDE_EFFORT_LEVELS.map((l) => ({ value: l, name: l })) }
-				: undefined);
+		const effort = this.effortLevels(s);
 		if (!effort) {
 			this.flash(`${model || "This model"} does not report thinking levels.`, "warn");
 			return;
@@ -969,7 +977,7 @@ export class App {
 			effort.choices.find((ch) => ch.value === arg || ch.name.toLowerCase() === arg.toLowerCase())?.value ??
 			(await this.pick({
 				title: `Thinking level · ${model}`,
-				hint: reported ? undefined : "this session did not report its levels; the model may not take them all",
+				hint: effort.reported ? undefined : "this session did not report its levels; the model may not take them all",
 				noFilter: true,
 				selected: effort.current,
 				items: effort.choices.map((ch) => ({ value: ch.value, label: ch.name, description: ch.value === effort.current ? "current" : "" })),
@@ -1475,38 +1483,87 @@ export class App {
 		return lines;
 	}
 
+	/**
+	 * One line: what the session is doing, its background work, permission mode, model and
+	 * thinking level, and the usage rings; the counts, the level and the rings open their command
+	 * when clicked. `ready  ↳⠋1  ▸▸ yolo · opus ▰▰▰▱▱ · ◔ ctx  ◑ 5h  ○ wk`
+	 */
 	private renderFooter(width: number): string[] {
 		const s = this.current();
+		this.footerClicks = [];
 		if (!s) return [justify(c.dim(" ctrl+s sessions · ctrl+n new session"), c.dim("/keys "), width)];
-		const parts: string[] = [];
+		let left = " ";
+		const add = (text: string, sep: string, onClick?: (s: Session) => Promise<void>) => {
+			if (!text) return;
+			if (left.trim()) left += sep;
+			const at = visibleWidth(left);
+			left += text;
+			if (onClick) this.footerClicks.push({ from: at, to: visibleWidth(left), onClick });
+		};
+		const spin = SPINNER[this.frame % SPINNER.length];
+		if (this.busy(s)) add(c.warn(`${spin} working`) + c.dim(" · esc"), "");
+		else add(s.active ? c.ok("ready") : c.dim("inactive · sending resumes it"), "");
+		// Subagents and commands the agent left running in the background: the runner's own count
+		// when it reports one, else what the transcript shows still running.
+		const background = s.backgroundRevision > 0 ? (s.active ? s.background : 0) : (this.entries.get(s.id)?.transcript.backgroundCount() ?? 0);
+		if (background) add(c.warn(`↳${spin}${background}`), "  ", (x) => this.tasks(x));
 		const mode = typeof s.metadata.permissionMode === "string" ? s.metadata.permissionMode : "default";
-		parts.push(mode === "yolo" || mode === "bypassPermissions" ? c.err(mode) : c.dim(mode));
+		add(modeMark(mode), "  ");
 		const model = sessionModels(s).current;
-		if (model) parts.push(c.dim(model));
-		const effort =
-			sessionOptions(s.metadata, model).find((o) => o.id === "reasoning_effort")?.current ?? effortOverride(s.metadata);
-		if (effort) parts.push(c.dim(`thinking ${effort}`));
-		let state: string;
-		if (this.busy(s)) state = c.warn(`${SPINNER[this.frame % SPINNER.length]} working`) + c.dim(" · esc to interrupt");
-		else if (!s.active) state = c.dim("inactive · sending resumes it");
-		else state = c.ok("ready");
+		const effort = this.effortLevels(s);
+		const bars = effort && levelBars(effort.choices.map((ch) => ch.value), effort.current);
+		const level = bars ?? (effort?.current ? c.dim(effort.current) : "");
+		if (model) add(c.dim(model), modeMark(mode) ? " · " : "  ");
+		add(level, model ? " " : "  ", (x) => this.chooseEffort(x, ""));
 		const meters = this.meters(s);
 		const usage = this.entries.get(s.id)?.transcript.usage;
-		this.meterCells = null;
-		if (meters.length) {
-			const at = visibleWidth(` ${state}  ·  ${parts.map((p) => `${p} · `).join("")}`);
-			const glyphs = meterGlyphs(meters);
-			this.meterCells = [at, at + visibleWidth(glyphs)];
-			parts.push(glyphs);
-		} else if (usage?.contextUsed) parts.push(c.dim(`context ${tokens(usage.contextUsed)}`));
+		if (meters.length) add(meterGlyphs(meters), c.dim(" · "), (x) => this.usage(x));
+		else if (usage?.contextUsed) add(c.dim(`context ${tokens(usage.contextUsed)}`), c.dim(" · "));
 		const right = `${this.busy(s) ? "" : `last activity ${agoText(s.activityAt)} · `}ctrl+s sessions · /keys `;
-		return [justify(` ${state}${c.dim("  ·  ")}${parts.join(c.dim(" · "))}`, this.waiting() + c.faint(right), width)];
+		return [justify(left, this.waiting() + c.faint(right), width)];
 	}
 
 	private clickFooter(x: number): (() => void) | undefined {
 		const s = this.current();
-		if (!s || !this.meterCells || x < this.meterCells[0] || x >= this.meterCells[1]) return undefined;
-		return () => this.run(() => this.usage(s));
+		const hit = s && this.footerClicks.find((c) => x >= c.from && x < c.to);
+		return hit && s ? () => this.run(() => hit.onClick(s)) : undefined;
+	}
+
+	/**
+	 * The session's background work (subagents and commands a turn left running), running first:
+	 * picking one scrolls the transcript to it and opens it, a subagent with every step it took.
+	 */
+	private async tasks(s: Session): Promise<void> {
+		const t = this.entries.get(s.id)?.transcript;
+		const all = t?.backgroundTasks() ?? [];
+		if (!t || all.length === 0) {
+			const note = s.background > 0 ? "Work runs in the background, started before the loaded part of the transcript." : "Nothing runs in the background in this session.";
+			this.flash(note, "info");
+			return;
+		}
+		const running = all.filter((x) => !x.result || x.result.partial);
+		const done = all.filter((x) => x.result && !x.result.partial).reverse();
+		const id = await this.pick(
+			{
+				title: `Background tasks · ${running.length} running`,
+				noFilter: all.length < 8,
+				items: [...running, ...done].slice(0, 30).map(({ tool, result }) => {
+					const { name, arg } = toolSummary(tool);
+					const steps = t.sidechains.get(tool.callId)?.list().flatMap((r) => r.items).filter((i) => i.kind === "tool").length;
+					const kind = steps !== undefined || /agent|task/i.test(tool.name) ? `subagent${steps ? ` · ${steps} steps` : ""}` : clean(name);
+					const state = !result || result.partial ? "running" : result.isError ? "failed" : "done";
+					return { value: tool.callId, label: oneLine(clean(arg || name)), description: `${state} · ${kind}` };
+				}),
+			},
+			{},
+		);
+		const task = all.find((x) => x.tool.callId === id);
+		if (!task) return;
+		this.view.reveal(task.tool.callId);
+		this.view.render(this.view.lastWidth);
+		const start = this.view.lineOf(task.rowKey);
+		if (start !== null) this.scroll.scrollTo(start, { disableFollow: true });
+		this.tui.requestRender();
 	}
 
 	/**

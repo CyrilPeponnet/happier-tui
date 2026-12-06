@@ -109,6 +109,17 @@ export class TranscriptView implements Component {
 		return found ? { key: found.key, offset: line - found.start } : null;
 	}
 
+	/** Opens a tool call wherever it sits: its folded run unfolds, its output (a subagent: every step) shows in full. */
+	reveal(callId: string): void {
+		const t = this.transcript;
+		if (!t) return;
+		for (const layout of this.layout(t).values()) {
+			for (const [first, tools] of layout.runs) if (tools.some((tool) => tool.callId === callId)) this.opened.add(first);
+		}
+		this.full.add(callId);
+		this.toggles++;
+	}
+
 	/** Line where a row starts in the last render. */
 	lineOf(key: string): number | null {
 		return this.rowStarts.find((r) => r.key === key)?.start ?? null;
@@ -190,7 +201,10 @@ export class TranscriptView implements Component {
 			const running = n + 1 === starts.length && this.isBusy();
 			const turn = rows.slice(from, to);
 			const lastTool = running ? turn.flatMap((r) => r.items).findLast((i) => i.kind === "tool")?.callId : undefined;
-			const open = (tool: Tool) => running && (tool.callId === lastTool || !t.results.get(tool.callId) || !!t.results.get(tool.callId)?.partial);
+			const open = (tool: Tool) => {
+				const result = t.results.get(tool.callId);
+				return !!result?.background && !!result.partial || (running && (tool.callId === lastTool || !result || !!result.partial));
+			};
 			const layout = (r: Row) =>
 				out.get(r.key) ?? out.set(r.key, { runs: new Map(), opened: new Map(), hidden: new Set() }).get(r.key)!;
 
@@ -368,7 +382,7 @@ export class TranscriptView implements Component {
 			const dot = !r || r.partial ? c.warn("○") : r.isError ? c.err("●") : c.ok("●");
 			return `${dot} ${clean(name)}${arg ? ` ${c.dim(clean(arg))}` : ""}`;
 		};
-		if (!this.options.expandTools) {
+		if (!this.options.expandTools && !this.full.has(callId)) {
 			const last = tools.at(-1);
 			const count = `${tools.length} step${tools.length === 1 ? "" : "s"}`;
 			return [truncateToWidth(`${c.faint("  ↳ ")}${c.dim(`subagent · ${count}`)}${last ? `${c.faint(" · ")}${step(last)}` : ""}`, width)];
@@ -396,7 +410,8 @@ export class TranscriptView implements Component {
 		const dot = !done ? c.warn("○") : result.isError ? c.err("●") : c.ok("●");
 		// The panel takes a column of padding on each side.
 		const inner = Math.max(4, width - 2);
-		const head = `${dot} ${c.tool.bold(clean(name))}${arg ? ` ${c.dim(clean(arg))}` : ""}`;
+		const where = result?.background && result.partial ? c.warn(" · in background") : "";
+		const head = `${dot} ${c.tool.bold(clean(name))}${where}${arg ? ` ${c.dim(clean(arg))}` : ""}`;
 		const lines = [truncateToWidth(head, inner)];
 		if (detail && this.options.expandTools) {
 			for (const l of wrapTextWithAnsi(clean(detail), inner).slice(0, 6)) lines.push(c.faint(l));

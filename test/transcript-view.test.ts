@@ -76,6 +76,37 @@ test("streamed output shows its latest lines until the final result replaces it,
 	assert.doesNotMatch(text, /late piece/);
 });
 
+test("work left running in the background stays open until its notification reports it done", () => {
+	const claude = (data: object) => ({ role: "agent", content: { type: "output", data } });
+	const t = new Transcript();
+	t.upsert({ id: "1", seq: 1, createdAt: 0 }, user("rebuild it"));
+	t.upsert({ id: "2", seq: 2, createdAt: 1 }, claude({ type: "assistant", message: { role: "assistant", content: [
+		{ type: "tool_use", id: "bg", name: "Agent", input: { description: "Rebuild the UI", prompt: "…" } },
+	] } }));
+	t.upsert({ id: "3", seq: 3, createdAt: 2 }, claude({ type: "user", message: { role: "user", content: [
+		{ type: "tool_result", tool_use_id: "bg", content: { content: [{ type: "text", text: "Async agent launched successfully." }], tool_use_result: { isAsync: true, status: "async_launched" } } },
+	] } }));
+	t.upsert({ id: "4", seq: 4, createdAt: 3 }, claude({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "It runs in the background." }] } }));
+	const view = new TranscriptView();
+	view.setTranscript(t);
+	let text = plain(view.render(100));
+	assert.equal(t.backgroundCount(), 1);
+	assert.match(text, /○ Agent · in background Rebuild the UI/);
+	assert.doesNotMatch(text, /Async agent launched/);
+	t.upsert({ id: "5", seq: 5, createdAt: 4 }, claude({ type: "user", subtype: "task_notification", status: "completed", tool_use_id: "bg", message: { role: "user", content: [
+		{ type: "tool_result", tool_use_id: "bg", content: [{ type: "text", text: "The UI is rebuilt." }], is_error: false },
+	] } }));
+	text = plain(view.render(100));
+	assert.equal(t.backgroundCount(), 0);
+	assert.doesNotMatch(text, /in background/);
+	assert.match(text, /▸ ● Agent Rebuild the UI/);
+	// Still listed among the session's background tasks, done; revealing it unfolds it in place.
+	assert.deepEqual(t.backgroundTasks().map((x) => [x.tool.callId, x.result?.partial ?? false]), [["bg", false]]);
+	view.reveal("bg");
+	text = plain(view.render(100));
+	assert.match(text, /● Agent Rebuild the UI[\s\S]*The UI is rebuilt/);
+});
+
 test("a step is named by the agent's description, with the command as detail", () => {
 	const item = { kind: "tool" as const, callId: "x", name: "Bash", input: { command: "ls -la", description: "List files" }, description: "List files" };
 	assert.deepEqual(toolSummary(item), { name: "Bash", arg: "List files", detail: "ls -la" });

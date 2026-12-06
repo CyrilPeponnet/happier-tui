@@ -22,6 +22,8 @@ export interface ToolResult {
 	isError: boolean;
 	/** Output so far of a tool still running, streamed live; the final result replaces it. */
 	partial?: boolean;
+	/** Started in the background (a subagent or a command): running until its notification arrives. */
+	background?: boolean;
 }
 
 export interface Usage {
@@ -258,10 +260,15 @@ function normalizeClaudeOutput(data: unknown, out: Normalized): void {
 			case "tool-call-result": {
 				const callId = str(block.tool_use_id) ?? str(block.callId);
 				if (!callId) break;
-				out.results.push({
-					callId,
-					result: { output: block.content ?? block.output ?? data.toolUseResult, isError: block.is_error === true },
-				});
+				const output = block.content ?? block.output ?? data.toolUseResult;
+				// Launched in the background: it runs on after this result, until a task notification
+				// (the same tool_use_id, with its status and summary) brings the final one.
+				const launch = isObj(output) && isObj(output.tool_use_result) ? output.tool_use_result : isObj(data.toolUseResult) ? data.toolUseResult : {};
+				if (launch.isAsync === true || launch.status === "async_launched" || str(launch.backgroundTaskId)) {
+					out.results.push({ callId, result: { output: "", isError: false, partial: true, background: true } });
+					break;
+				}
+				out.results.push({ callId, result: { output, isError: block.is_error === true } });
 				break;
 			}
 			default:
@@ -466,6 +473,8 @@ export class Transcript {
 	private rows = new Map<string, Row>();
 	private ordered: Row[] | null = null;
 	readonly results = new Map<string, ToolResult>();
+	/** Tool calls the agent started in the background, running or done. */
+	readonly backgroundCalls = new Set<string>();
 	/** Bumped on every change of a call's result, so views notice streamed output. */
 	readonly resultVersions = new Map<string, number>();
 	/** Failure texts already shown as a "Turn failed" notice. */
@@ -536,11 +545,31 @@ export class Transcript {
 	}
 	private usageSeq: number | undefined;
 
+	/** Every tool call started in the background, in transcript order, with the row holding it. */
+	backgroundTasks(): Array<{ rowKey: string; tool: Extract<Item, { kind: "tool" }>; result: ToolResult | undefined }> {
+		const out: Array<{ rowKey: string; tool: Extract<Item, { kind: "tool" }>; result: ToolResult | undefined }> = [];
+		if (this.backgroundCalls.size === 0) return out;
+		for (const row of this.list()) {
+			for (const item of row.items) {
+				if (item.kind === "tool" && this.backgroundCalls.has(item.callId)) out.push({ rowKey: row.key, tool: item, result: this.results.get(item.callId) });
+			}
+		}
+		return out;
+	}
+
+	/** Tool calls started in the background that have not reported back yet. */
+	backgroundCount(): number {
+		let n = 0;
+		for (const r of this.results.values()) if (r.background && r.partial) n++;
+		return n;
+	}
+
 	/** A final result always wins; streamed output only fills in until it arrives. */
 	private setResult(callId: string, result: ToolResult, append?: boolean): void {
 		const prev = this.results.get(callId);
 		if (result.partial && prev && !prev.partial) return;
 		const output = result.partial && append && prev?.partial ? `${prev.output}${result.output}` : result.output;
+		if (result.background) this.backgroundCalls.add(callId);
 		this.results.set(callId, { ...result, output });
 		this.resultVersions.set(callId, (this.resultVersions.get(callId) ?? 0) + 1);
 	}

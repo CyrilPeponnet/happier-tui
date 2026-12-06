@@ -19,7 +19,10 @@ function sessionStatus(s: Session, unread: boolean, frame: number): { glyph: str
 	if (s.pendingPermissionRequestCount + s.pendingUserActionRequestCount > 0) {
 		return { glyph: c.err("!"), word: c.err("needs you") };
 	}
-	if (isBusy(s)) return { glyph: c.warn(SPINNER[frame % SPINNER.length] ?? "*"), word: c.warn("working") };
+	// Working on a turn, or on subagents and commands a finished turn left running in the background.
+	if (isBusy(s) || (s.active && s.background > 0)) {
+		return { glyph: c.warn(SPINNER[frame % SPINNER.length] ?? "*"), word: c.warn("working") };
+	}
 	if (unread) return { glyph: c.accent("●"), word: c.accent("new reply") };
 	return { glyph: s.active ? c.ok("●") : c.faint("○"), word: "" };
 }

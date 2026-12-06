@@ -245,6 +245,8 @@ function toSession(spec: Spec): Session {
 		pendingPermissionRequestCount: count,
 		pendingUserActionRequestCount: 0,
 		lastViewedSeq: 0,
+		background: 0,
+		backgroundRevision: 0,
 	};
 }
 

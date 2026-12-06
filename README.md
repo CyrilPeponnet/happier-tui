@@ -107,6 +107,7 @@ Type `@` to mention a file: completion lists the files of the session's folder o
 | `/queue` | edit or cancel messages still waiting to be sent |
 | `/tree` | branch into a new session from an earlier message, which is put back in the editor to rewrite (Codex sessions can also roll back in place) |
 | `/goal [text\|clear]` | show, set or clear the session's goal (Claude, Codex) |
+| `/tasks` | subagents and commands running in the background: pick one to jump to it, with every step it took |
 | `/usage` | context and plan limits, with when they reset; after a usage limit, resume automatically when it resets, or check now |
 | `/rename` | rename the session |
 | `/sessions`, `/new-session`, `/abort`, `/stop-session`, `/archive`, `/reload`, `/keys`, `/quit` | |
@@ -125,7 +126,11 @@ extensions and skills, since its other built-ins belong to its own terminal UI (
 above cover the model, thinking level, rename and `/tree`). `/compact` works with every agent.
 Model, mode and thinking-level changes apply from your next message.
 
-The footer shows how full the context is, and for Claude and Codex the plan limits of the
+The footer reads like `ready  ↳⠋1  ▸▸ yolo · opus ▰▰▰▱▱ · ◔ ctx  ◑ 5h  ○ wk`: what the session is
+doing, work it left running in the background (`↳`, click for `/tasks`), the permission mode
+(nothing for the default, `◌ read-only`, `‖ plan`, `▸ edits`, `▸▸ yolo`), the model, and its
+thinking level as a row of cells, one per level, filled up to the current one (click to change it).
+It also shows how full the context is, and for Claude and Codex the plan limits of the
 agent's account (5-hour, weekly), as rings like the Happier app's: `◔ ctx  ◑ 5h  ○ wk`, from
 `○` empty to `●` full, amber from 70% and red from 90%. Click them, or type `/usage`, for the
 numbers and when each limit resets. Plan limits are the ones the agent last reported with a
@@ -135,7 +140,9 @@ Above the editor, the TUI shows what needs you or is pending: permission request
 messages waiting in the queue, the session's goal and a usage-limit wait. Finished tool calls fold into one
 line as the agent goes, while the one at work stays open with its latest output; a finished turn
 ends with how long it took; a subagent's work shows as one line
-under the tool call that started it. Click a folded line to unfold it, or a tool to see all its
+under the tool call that started it. Subagents and commands the agent leaves running in the
+background stay open, marked `in background`, with the subagent's latest step, until they report
+back; the footer counts them (click the count, or `/tasks`, to list them and jump to one). Click a folded line to unfold it, or a tool to see all its
 output; `ctrl+o` unfolds everything.
 
 ## Knowing when an agent needs you

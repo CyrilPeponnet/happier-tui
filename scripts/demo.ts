@@ -159,11 +159,13 @@ interface Spec {
 	ago: number;
 	active?: boolean;
 	busy?: boolean;
+	/** Permission mode, "default" when omitted. */
+	mode?: string;
 	requests?: Record<string, Omit<PermissionRequest, "id">>;
 }
 
 const SPECS: Spec[] = [
-	{ id: "gateway", title: "Add rate limiting to the API gateway", flavor: "claude", machine: "m-studio", path: "code/orbit", ago: 2 * min },
+	{ id: "gateway", title: "Add rate limiting to the API gateway", flavor: "claude", machine: "m-studio", path: "code/orbit", ago: 2 * min, mode: "acceptEdits" },
 	{ id: "ci", title: "Move CI to the arm64 runners", flavor: "codex", machine: "m-build", path: "code/orbit", ago: 0, busy: true },
 	{
 		id: "train",
@@ -232,7 +234,14 @@ function toSession(spec: Spec): Session {
 			host,
 			path: `${HOME}/${spec.path}`,
 			homeDir: HOME,
-			permissionMode: "default",
+			permissionMode: spec.mode ?? "default",
+			// Claude sessions show their model and thinking level in the footer.
+			...(spec.flavor === "claude"
+				? {
+						sessionAppliedModelV1: { modelId: "claude-opus-5-5" },
+						sessionConfigOptionOverridesV1: { overrides: { reasoning_effort: { value: "high" } } },
+					}
+				: {}),
 			providerAccountUsageRefsV1: spec.flavor === "claude" ? { v: 1, recordIds: ["demo"], updatedAtMs: now } : undefined,
 		},
 		metadataVersion: 1,

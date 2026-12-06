@@ -377,6 +377,11 @@ export class App {
 		});
 		cl.on("session", (s) => {
 			this.noteAttention(s);
+			// Read up to its last message, here or on another device: no longer new to the user.
+			if (s.seq > 0 && s.lastViewedSeq >= s.seq) {
+				this.unread.delete(s.id);
+				if (this.rang.get(s.id)?.kind !== "request") this.rang.delete(s.id);
+			}
 			if (s.id === this.currentId) {
 				if (isBusy(s)) this.awaiting.delete(s.id);
 				if (s.pendingCount !== (this.queuedCount.get(s.id) ?? 0)) void this.refreshQueue(s);
@@ -403,7 +408,8 @@ export class App {
 			if (isAgent) this.awaiting.delete(sid);
 			if (entry?.loaded) entry.transcript.upsert(row, row.record);
 			if (sid !== this.currentId) {
-				if (isAgent) this.unread.add(sid);
+				// A subagent's work is not a reply to the user.
+				if (isAgent && !row.sidechainId) this.unread.add(sid);
 			} else {
 				// The turn's last message may land after the session reported the turn over.
 				const s = this.current();

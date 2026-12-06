@@ -57,6 +57,8 @@ export interface Session {
 	pendingCount: number;
 	pendingPermissionRequestCount: number;
 	pendingUserActionRequestCount: number;
+	/** The last message read on any device (the account's read cursor), 0 when none. */
+	lastViewedSeq: number;
 }
 
 export interface Machine {
@@ -356,6 +358,7 @@ export class HappierClient extends EventEmitter<ClientEvents> {
 			pendingCount: n(row.pendingCount),
 			pendingPermissionRequestCount: n(row.pendingPermissionRequestCount),
 			pendingUserActionRequestCount: n(row.pendingUserActionRequestCount),
+			lastViewedSeq: Math.max(n(row.lastViewedSessionSeq), prev?.lastViewedSeq ?? 0),
 		};
 	}
 
@@ -1030,6 +1033,7 @@ export class HappierClient extends EventEmitter<ClientEvents> {
 	/** Marks the session read up to `seq` so other devices clear their unread badge. */
 	markRead(session: Session, seq: number): void {
 		if (!this.socket?.connected || seq <= 0) return;
+		session.lastViewedSeq = Math.max(session.lastViewedSeq, seq);
 		this.socket.emit("update-read-cursor", { sid: session.id, lastViewedSessionSeq: seq });
 	}
 
@@ -1096,6 +1100,8 @@ export class HappierClient extends EventEmitter<ClientEvents> {
 				for (const k of ["pendingCount", "pendingPermissionRequestCount", "pendingUserActionRequestCount"] as const) {
 					if (typeof body[k] === "number") s[k] = body[k];
 				}
+				// Read on some device, this one or another.
+				if (typeof body.lastViewedSessionSeq === "number") s.lastViewedSeq = Math.max(s.lastViewedSeq, body.lastViewedSessionSeq);
 				if (s.archivedAt) {
 					this.sessions.delete(id);
 					this.emit("session-removed", id);

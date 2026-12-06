@@ -153,7 +153,8 @@ are not looking at it, happier-tui signals it through the terminal:
 
 Nothing is raised while you are at the terminal looking at that session. Other sessions never
 ring: they are listed in the footer, marked as on the start screen (`!` needs you, `●` new
-reply), until you open them, answer their request or they start working again. So with one
+reply), until you open them or read them on another device, answer their request or they start
+working again. So with one
 happier-tui per session, as cmux or tmux tabs, each event rings only the tab showing that session.
 
 **Phone pushes.** While you are at the terminal (it has focus and you used it in the last three

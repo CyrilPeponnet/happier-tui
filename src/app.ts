@@ -56,6 +56,8 @@ import { levelBars, modeMark } from "./ui/footer.js";
 const PERMISSION_MODES = ["default", "read-only", "safe-yolo", "yolo", "plan"];
 /** Without input for this long the user counts as away, even if the terminal still has focus. */
 const PRESENCE_IDLE_MS = 3 * 60_000;
+/** A click this soon after the terminal got focus back is taken as the click that brought it. */
+const FOCUS_CLICK_MS = 500;
 /** How often the open session's plan limits are read again, and when they count as old news. */
 const PLAN_REFRESH_MS = 5 * 60_000;
 const PLAN_STALE_MS = 30 * 60_000;
@@ -150,6 +152,10 @@ export class App {
 	private readonly attention = new Map<string, AttentionState>();
 	/** Other sessions that signalled and still wait for the user, shown in the footer (latest last). */
 	private readonly rang = new Map<string, Attention>();
+	/** When this terminal last got focus back, to ignore the click that brought it. */
+	private focusedAt = 0;
+	/** Offers of choices the user already replied to, as `sessionId:rowKey`. */
+	private readonly answered = new Set<string>();
 	/** Whether this terminal has focus. Only meaningful once `focusKnown` is set. */
 	private focused = true;
 	/** The terminal has reported focus at least once, i.e. it supports focus reporting. */
@@ -271,7 +277,11 @@ export class App {
 		};
 		// Keep the clicked line where it is while what is below it unfolds.
 		this.view.onToggle = () => this.scroll.scrollTo(this.scroll.scrollTop, { disableFollow: true });
-		this.view.onOption = (option) => void this.submit(option);
+		this.view.onOption = (option) => this.clickOption(option);
+		this.view.liveOptions = () => {
+			const s = this.mode === "chat" ? this.current() : undefined;
+			return (s && this.offeredOptions(s)?.key) ?? null;
+		};
 		this.view.onSubagent = (callId) => {
 			const s = this.current();
 			if (s) void this.loadSubagent(s, callId);
@@ -788,6 +798,9 @@ export class App {
 			this.editor.setText(raw);
 			return;
 		}
+		// Any reply answers the choices the agent offered: they stop reacting to clicks.
+		const offer = this.offeredOptions(s);
+		if (offer) this.answered.add(`${s.id}:${offer.key}`);
 		try {
 			const { localId, record } = await this.client.sendMessage(s, text);
 			entry.transcript.upsert({ localId, createdAt: Date.now() }, record);
@@ -1303,7 +1316,31 @@ export class App {
 	/** Choices the agent offered at the end of its last turn, while it waits for the reply. */
 	private offeredOptions(s: Session): { key: string; options: string[] } | undefined {
 		const entry = this.entries.get(s.id);
-		return entry && !this.busy(s) ? latestOptions(entry.transcript) : undefined;
+		const offer = entry && !this.busy(s) ? latestOptions(entry.transcript) : undefined;
+		return offer && !this.answered.has(`${s.id}:${offer.key}`) ? offer : undefined;
+	}
+
+	/**
+	 * A click on an offered choice highlights it; a click on the highlighted one sends it. The click
+	 * that brings the terminal back into focus does neither.
+	 */
+	private clickOption(option: string): void {
+		if (Date.now() - this.focusedAt < FOCUS_CLICK_MS) return;
+		const s = this.current();
+		const offer = s && this.offeredOptions(s);
+		const index = offer ? offer.options.indexOf(option) : -1;
+		if (!s || !offer || index < 0) return;
+		if (this.choosing()?.index === index) {
+			this.optionPick = null;
+			void this.submit(option);
+			return;
+		}
+		if (this.editor.getText()) {
+			this.flash("Clear the editor to choose one of the offered replies.", "info");
+			return;
+		}
+		this.optionPick = { key: `${s.id}:options:${offer.key}`, index };
+		this.tui.requestRender();
 	}
 
 	private async answer(s: Session, req: PermissionRequest): Promise<void> {
@@ -1348,6 +1385,7 @@ export class App {
 
 	private onTerminalFocus(focused: boolean): void {
 		this.focusKnown = true;
+		if (focused && !this.focused) this.focusedAt = Date.now();
 		this.focused = focused;
 		if (focused) this.lastInputAt = Date.now();
 		debug(`terminal focus ${focused ? "in" : "out"}`);
@@ -1481,7 +1519,9 @@ export class App {
 			const reqs = pendingRequests(s);
 			const offered = reqs.length === 0 ? (this.offeredOptions(s)?.options.length ?? 0) : 0;
 			if (offered > 0) {
-				const how = this.choosing() ? "↑↓ choose · enter send · esc dismiss · or type your own reply" : `${offered} choices above · click one, or ctrl+r`;
+				const how = this.choosing()
+					? "↑↓ or click to choose · enter or click again to send · esc dismiss · or type your own reply"
+					: `${offered} choices above · click one to choose it, or ctrl+r`;
 				lines.push(` ${c.accent("❯")} ${c.dim(how)}`);
 			}
 			const first = reqs[0];

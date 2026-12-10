@@ -83,6 +83,10 @@ export class TranscriptView implements Component {
 	selectedOption: () => { key: string; index: number } | null = () => null;
 	/** `selectedOption()` as of the current render. */
 	private selected: { key: string; index: number } | null = null;
+	/** The row whose choices still wait for the user's reply: the only ones that react to a click. */
+	liveOptions: () => string | null = () => null;
+	/** `liveOptions()` as of the current render. */
+	private live: string | null = null;
 	/** Asked once per subagent call whose transcript is not loaded yet. */
 	onSubagent?: (callId: string) => void;
 	private cache = new Map<string, { sig: string } & RenderedRow>();
@@ -137,6 +141,7 @@ export class TranscriptView implements Component {
 	render(width: number): string[] {
 		this.lastWidth = width;
 		this.selected = this.selectedOption();
+		this.live = this.liveOptions();
 		const t = this.transcript;
 		const inner = Math.max(10, width - 2);
 		if (!t || t.list().length === 0) {
@@ -176,6 +181,7 @@ export class TranscriptView implements Component {
 		let sig = `${width}|${this.options.expandTools ? 1 : 0}${this.options.showThinking ? 1 : 0}|${row.seq ?? "live"}`;
 		const selected = this.selected;
 		if (selected?.key === row.key) sig += `|o${selected.index}`;
+		if (this.live === row.key) sig += "|live";
 		for (const item of row.items) {
 			if (item.kind === "tool") {
 				sig += `|t${t.resultVersions.get(item.callId) ?? 0}${t.failures.size}${t.sidechains.get(item.callId)?.version ?? ""}`;
@@ -259,12 +265,19 @@ export class TranscriptView implements Component {
 			}
 			if (item.kind === "text") {
 				const { options } = splitOptions(clean(item.text));
-				const first = lines.length + rendered.length - options.length;
-				options.forEach((o, k) => clicks.push([first + k, `option:${o}`]));
-				const selected = this.selected;
-				const at = selected?.key === row.key ? rendered.length - options.length + selected.index : -1;
-				const chosen = options[selected?.index ?? -1];
-				if (at >= 0 && chosen) rendered[at] = `${c.accent("→")} ${c.accent.bold(chosen.replace(/\s+/g, " "))}`;
+				const first = rendered.length - options.length;
+				const live = this.live === row.key;
+				const selected = live && this.selected?.key === row.key ? this.selected.index : -1;
+				options.forEach((o, k) => {
+					const label = o.replace(/\s+/g, " ");
+					const line = !live
+						? c.faint(` ${k + 1} ${label}`)
+						: k === selected
+							? `${c.accent("→")}${c.accent.bold(`${k + 1} ${label}`)}`
+							: ` ${c.accent(`${k + 1}`)} ${c.user(label)}`;
+					rendered[first + k] = truncateToWidth(line, width);
+					if (live) clicks.push([lines.length + first + k, `option:${o}`]);
+				});
 			}
 			if (item.kind === "tool" && !isTerminalOutput(item)) {
 				const key = `${run ? "run" : "tool"}:${item.callId}`;

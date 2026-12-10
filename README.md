@@ -113,9 +113,11 @@ Type `@` to mention a file: completion lists the files of the session's folder o
 | `/rename` | rename the session |
 | `/sessions`, `/new-session`, `/abort`, `/stop-session`, `/archive`, `/reload`, `/keys`, `/quit` | |
 
-When the agent ends its turn offering choices, the first one is highlighted in the transcript:
-`↑` `↓` move the highlight and `enter` sends it as your reply. Typing writes your own reply
-instead; `esc` puts the highlight away (`ctrl+r` brings it back). You can also click a choice.
+When the agent ends its turn offering choices, they are numbered and the first one is
+highlighted in the transcript: `↑` `↓` or a click move the highlight, and `enter` or a second
+click sends it as your reply. Typing writes your own reply instead; `esc` puts the highlight
+away (`ctrl+r` brings it back). Once you replied, the choices turn dim and no longer react to
+clicks, and the click that brings the terminal back into focus never picks one.
 Permission requests and questions open a picker above the editor, which closes by itself once
 the request is answered elsewhere.
 

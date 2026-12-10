@@ -138,7 +138,7 @@ test("clicking a folded run unfolds it, and its ▾ line folds it back", () => {
 	assert.equal(view.handleMouse({ ...base, type: "press" }), undefined);
 });
 
-test("offered options render as lines that send themselves when clicked", () => {
+test("offered choices are numbered and react to clicks only while they wait for a reply", () => {
 	const t = new Transcript();
 	t.upsert({ id: "1", seq: 1, createdAt: 0 }, user("what next?"));
 	t.upsert(
@@ -151,16 +151,30 @@ test("offered options render as lines that send themselves when clicked", () => 
 	assert.equal(latestOptions(t)?.key, "2");
 	const view = new TranscriptView();
 	view.setTranscript(t);
-	const sent: string[] = [];
-	view.onOption = (o) => sent.push(o);
-	const lines = plain(view.render(80)).split("\n");
+	const clicked: string[] = [];
+	view.onOption = (o) => clicked.push(o);
+	const click = (y: number) => {
+		const base = { button: "left" as const, x: 2, y, screenX: 2, screenY: y, width: 80, height: 40, shift: false, alt: false, ctrl: false };
+		view.handleMouse({ ...base, type: "press" });
+		view.handleMouse({ ...base, type: "click" });
+	};
+	let live: string | null = "2";
+	view.liveOptions = () => live;
+	let lines = plain(view.render(80)).split("\n");
 	assert.ok(!lines.some((l) => l.includes("<option>")));
-	const y = lines.findIndex((l) => l.includes("❯ Write tests"));
-	const base = { button: "left" as const, x: 2, y, screenX: 2, screenY: y, width: 80, height: 40, shift: false, alt: false, ctrl: false };
-	view.handleMouse({ ...base, type: "press" });
-	view.handleMouse({ ...base, type: "click" });
-	assert.deepEqual(sent, ["Write tests"]);
-	// Once the user replied, the choices are no longer the latest ones.
+	assert.ok(lines.some((l) => l.includes(" 1 Ship it")));
+	view.selectedOption = () => ({ key: "2", index: 1 });
+	lines = plain(view.render(80)).split("\n");
+	const y = lines.findIndex((l) => l.includes("→2 Write tests"));
+	assert.ok(y >= 0);
+	click(y);
+	assert.deepEqual(clicked, ["Write tests"]);
+	// Once answered, the same lines stay, numbered, but a click does nothing.
+	live = null;
+	lines = plain(view.render(80)).split("\n");
+	assert.ok(lines.some((l) => l.includes(" 2 Write tests")) && !lines.some((l) => l.includes("→")));
+	click(lines.findIndex((l) => l.includes(" 2 Write tests")));
+	assert.deepEqual(clicked, ["Write tests"]);
 	t.upsert({ id: "3", seq: 3, createdAt: 2 }, user("Write tests"));
 	assert.equal(latestOptions(t), undefined);
 });

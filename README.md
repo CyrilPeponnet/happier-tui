@@ -87,7 +87,8 @@ Happier session already continues opens that session instead.
 
 | Key | Action |
 | --- | --- |
-| `enter` / `shift+enter` | send / newline |
+| `enter` / `shift+enter` | send / newline; while the agent works, a message joins its turn when it can |
+| `enter` on an empty editor | send the oldest waiting message now, into the running turn |
 | `esc` | interrupt the agent's current turn |
 | `ctrl+s` | back to the start screen |
 | `alt+↑` / `alt+↓` | previous / next active session |

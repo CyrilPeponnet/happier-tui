@@ -626,6 +626,20 @@ export class HappierClient extends EventEmitter<ClientEvents> {
 		});
 	}
 
+	/**
+	 * Delivers a queued message now rather than when the agent can take it. The relay steers it
+	 * into a running turn (without interrupting it), or starts a turn with it at once, even while
+	 * work started by the last turn still runs in the background.
+	 */
+	async sendQueuedNow(session: Session, localId: string): Promise<void> {
+		await this.http("PATCH", `/v2/sessions/${encodeURIComponent(session.id)}/pending/${encodeURIComponent(localId)}/action`, {
+			requestedAction: { v: 1, kind: "steer_now" },
+		}).catch((e) => {
+			throw queueError(e);
+		});
+		void this.sessionRpc(session, "session.pendingQueue.wake.v1", { protocolVersion: 1 }, 10_000).catch(() => {});
+	}
+
 	async editQueued(session: Session, localId: string, text: string): Promise<void> {
 		const body = this.promptBody(session, this.promptRecord(session, text));
 		await this.http("PATCH", `/v2/sessions/${encodeURIComponent(session.id)}/pending/${encodeURIComponent(localId)}`, {

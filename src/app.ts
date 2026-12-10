@@ -550,6 +550,23 @@ export class App {
 		this.tui.requestRender();
 	}
 
+	/**
+	 * Enter on an empty editor: the oldest message still waiting goes to the agent now, steered into
+	 * the running turn rather than kept for when the agent can take it.
+	 */
+	private async sendQueuedNow(): Promise<void> {
+		const s = this.current();
+		const next = s && (this.queued.get(s.id) ?? []).find((q) => !q.delivering);
+		if (!s || !next) return;
+		try {
+			await this.client.sendQueuedNow(s, next.localId);
+			this.flash(this.busy(s) ? "Sending it into the running turn." : "Sending it now.", "info");
+		} catch (e) {
+			this.flash(`Not sent now: ${errorText(e)}`, "warn");
+		}
+		void this.refreshQueue(s);
+	}
+
 	private async refreshQueue(s: Session): Promise<QueuedPrompt[]> {
 		this.queuedCount.set(s.id, s.pendingCount);
 		const list = await this.client.listQueue(s).catch(() => this.queued.get(s.id) ?? []);
@@ -744,7 +761,7 @@ export class App {
 
 	private async submit(raw: string): Promise<void> {
 		const text = raw.trim();
-		if (!text) return;
+		if (!text) return this.sendQueuedNow();
 		this.editor.addToHistory(text);
 		const cmd = /^\/([\w-]+)\s*(.*)$/.exec(text);
 		if (cmd && LOCAL_COMMANDS.some((x) => x.name === cmd[1])) {
@@ -1458,7 +1475,8 @@ export class App {
 			}
 			if (queued.length > 0) {
 				const more = queued.length > 3 ? `+${queued.length - 3} more · ` : "";
-				lines.push(c.faint(`   ${more}/queue to edit or cancel`));
+				const now = queued.some((q) => !q.delivering) ? "enter to send now · " : "";
+				lines.push(c.faint(`   ${more}${now}/queue to edit or cancel`));
 			}
 			const reqs = pendingRequests(s);
 			const offered = reqs.length === 0 ? (this.offeredOptions(s)?.options.length ?? 0) : 0;

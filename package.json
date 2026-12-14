@@ -52,5 +52,8 @@
   "homepage": "https://github.com/CyrilPeponnet/happier-tui#readme",
   "bugs": {
     "url": "https://github.com/CyrilPeponnet/happier-tui/issues"
+  },
+  "overrides": {
+    "ws": "^8.23.0"
   }
 }

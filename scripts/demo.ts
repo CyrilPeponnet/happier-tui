@@ -321,7 +321,8 @@ class DemoClient extends HappierClient {
 		const record = user(text);
 		const localId = `local-${Date.now()}`;
 		this.append(session.id, record, localId);
-		void this.play(session.id);
+		// Like an agent without its terminal UI: a command that would open a menu runs a silent turn.
+		void this.play(session.id, text.startsWith("/") ? [] : undefined);
 		return { localId, record };
 	}
 	override async respondPermission(session: Session) {
@@ -346,9 +347,8 @@ class DemoClient extends HappierClient {
 	}
 
 	/** The session's scripted reply, one record at a time, as a turn in progress. */
-	private async play(id: string): Promise<void> {
-		const records = REPLIES[id] ?? [say("Done.")];
-		delete REPLIES[id];
+	private async play(id: string, records = REPLIES[id] ?? [say("Done.")]): Promise<void> {
+		if (records === REPLIES[id]) delete REPLIES[id];
 		const pause = () => new Promise((r) => setTimeout(r, 900));
 		this.update(id, {
 			agentState: { requests: {} },

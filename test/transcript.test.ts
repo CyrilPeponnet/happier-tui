@@ -97,6 +97,18 @@ test("turn markers and token counts update usage without producing items", () =>
 	assert.deepEqual(t.usage, { contextUsed: 10, contextWindow: 100, cost: 0.5 });
 });
 
+test("rowsAfter counts what is shown after a sent message, not turn markers", () => {
+	const t = new Transcript();
+	t.upsert({ localId: "mine", createdAt: 1 }, { role: "user", content: { type: "text", text: "/mcp" } });
+	assert.equal(t.rowsAfter("unknown"), undefined);
+	t.upsert({ id: "u", localId: "mine", seq: 1, createdAt: 1 }, { role: "user", content: { type: "text", text: "/mcp" } });
+	t.upsert({ id: "1", seq: 2, createdAt: 2 }, acp({ type: "task_started", id: "x" }));
+	t.upsert({ id: "2", seq: 3, createdAt: 3 }, acp({ type: "task_complete", id: "x" }));
+	assert.equal(t.rowsAfter("mine"), 0, "a turn that shows nothing");
+	t.upsert({ id: "3", seq: 4, createdAt: 4 }, acp({ type: "message", message: "MCP servers: none" }));
+	assert.equal(t.rowsAfter("mine"), 1);
+});
+
 test("malformed records are ignored", () => {
 	for (const bad of [null, "x", {}, { role: "agent" }, { role: "agent", content: { type: "acp" } }]) {
 		assert.deepEqual(normalizeRecord(bad).items, []);

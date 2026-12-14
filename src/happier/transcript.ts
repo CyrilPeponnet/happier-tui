@@ -585,6 +585,13 @@ export class Transcript {
 		return true;
 	}
 
+	/** How many rows are shown after the row `key`, or undefined when there is no such row. */
+	rowsAfter(key: string): number | undefined {
+		const rows = this.list();
+		const i = rows.findIndex((r) => r.key === key);
+		return i < 0 ? undefined : rows.length - 1 - i;
+	}
+
 	list(): Row[] {
 		if (!this.ordered) {
 			this.ordered = [...this.rows.values()]

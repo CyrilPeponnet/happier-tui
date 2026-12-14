@@ -127,6 +127,8 @@ offers only the TUI's own commands until then. An agent lists only what it can r
 message: Claude includes its built-ins (`/compact`, `/clear`, `/context`, …), while pi lists its
 extensions and skills, since its other built-ins belong to its own terminal UI (the commands
 above cover the model, thinking level, rename and `/tree`). `/compact` works with every agent.
+Some listed commands only open a menu in the agent's own terminal UI (`/mcp`, for example), which
+Happier cannot carry: when a command ends without a reply, the TUI says so.
 Model, mode and thinking-level changes apply from your next message.
 
 The footer reads like `ready  ↳⠋1  ▸▸ yolo · opus ▰▰▰▱▱ · ◔ ctx  ◑ 5h  ○ wk`: what the session is

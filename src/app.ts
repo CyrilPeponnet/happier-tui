@@ -147,6 +147,11 @@ export class App {
 	private readonly unread = new Set<string>();
 	/** Sessions we sent a prompt to and have not heard back from yet. */
 	private readonly awaiting = new Map<string, number>();
+	/**
+	 * The agent command last sent per session, until something shows in reply: a command that only
+	 * opens a menu in the agent's own terminal shows nothing here, and the user is told so.
+	 */
+	private readonly commandChecks = new Map<string, { name: string; key: string; started: boolean; idleAt?: number }>();
 	private readonly prompted = new Set<string>();
 	/** Last observed attention-relevant state per session, to notify on changes only. */
 	private readonly attention = new Map<string, AttentionState>();
@@ -362,8 +367,9 @@ export class App {
 				dirty = true;
 			}
 		}
+		this.checkCommands(now);
 		this.syncPresence();
-		const open = this.mode === "chat" ? this.current() : undefined;
+		const open =this.mode === "chat" ? this.current() : undefined;
 		if (open) this.refreshPlan(open);
 		const anyBusy = [...this.client.sessions.values()].some((s) => this.busy(s) || (s.active && s.background > 0));
 		if (anyBusy) dirty = true;
@@ -504,6 +510,35 @@ export class App {
 
 	private busy(s: Session): boolean {
 		return isBusy(s) || this.awaiting.has(s.id);
+	}
+
+	/**
+	 * Tells the user when an agent command they sent ended without a reply: its turn is over, or none
+	 * started, and nothing shows after it. Such commands open a menu in the agent's own terminal.
+	 */
+	private checkCommands(now: number): void {
+		for (const [id, check] of this.commandChecks) {
+			const s = this.client.sessions.get(id);
+			const after = this.entries.get(id)?.transcript.rowsAfter(check.key);
+			if (!s || after === undefined || after > 0) {
+				this.commandChecks.delete(id);
+				continue;
+			}
+			// An inactive session first has to be resumed by its machine.
+			if (isBusy(s) || !s.active) {
+				check.started ||= isBusy(s);
+				check.idleAt = undefined;
+				continue;
+			}
+			check.idleAt ??= now;
+			// The turn's last message may land after the session reports it over.
+			if (now - check.idleAt < (check.started ? 3000 : 20_000)) continue;
+			this.commandChecks.delete(id);
+			this.awaiting.delete(id);
+			if (id !== this.currentId || this.mode !== "chat") continue;
+			const agent = s.metadata.flavor ? `${s.metadata.flavor}'s` : "the agent's";
+			this.flash(`/${check.name} gave no reply. If it opens a menu in ${agent} own terminal, it cannot be shown here.`, "warn", 10_000);
+		}
 	}
 
 	async openSession(id: string): Promise<void> {
@@ -805,6 +840,7 @@ export class App {
 			const { localId, record } = await this.client.sendMessage(s, text);
 			entry.transcript.upsert({ localId, createdAt: Date.now() }, record);
 			this.awaiting.set(s.id, Date.now());
+			if (cmd && !RUNNER_COMMANDS.some((x) => x.name === cmd[1])) this.commandChecks.set(s.id, { name: cmd[1]!, key: localId, started: false });
 			this.scroll.scrollToEnd();
 			if (!s.active) this.flash("Session is inactive — asked its machine to resume it.", "info", 6000);
 		} catch (e) {
